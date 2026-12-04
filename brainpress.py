@@ -1,16 +1,17 @@
 #!/usr/bin/env python3
-"""BrainPress — o código-fonte do blog.
+"""BrainPress — the blog's source code.
 
-Rodar este script monta `blog.bf`. Tudo o que está aqui vira brainfuck: os
-`with`/`for` abaixo não executam nada em tempo de requisição, eles só
-escrevem + - < > [ ] , . (veja bfmacro.py).
+Running this script assembles `blog.bf`. Everything in here becomes brainfuck:
+the `with`/`for` blocks below run nothing at request time, they only write
++ - < > [ ] , . (see bfmacro.py).
 
-O programa gerado é um transdutor de fluxo: ele nunca guarda dados da
-requisição na fita (só flags e o path). Tudo o que chega vira hexadecimal
-dentro de comandos SQL, e tudo o que sai passa por escape de HTML:
+The generated program is a stream transducer: it never stores request data on
+the tape (only flags and the URL path). Everything that comes in becomes
+hexadecimal inside SQL statements, and everything that goes out is
+HTML-escaped:
 
-    requisição --(BF: parser HTTP + urldecode + hex)--> SQL --> SQLite
-    SQLite --> linhas --(BF: templates + escape HTML)--> resposta
+    request --(BF: HTTP parser + urldecode + hex)--> SQL --> SQLite
+    SQLite --> rows --(BF: templates + HTML escaping)--> response
 """
 import os
 
@@ -18,29 +19,29 @@ from bfmacro import BF, tpl
 
 b = BF()
 V = b.var
-ch = V('ch')            # byte atual
-live = V('live')        # 1 enquanto a requisição não acabou
-go = V('go')            # controle de laço
-hgo = V('hgo')          # idem, para o laço de cabeçalhos
-inval = V('inval')      # parser: 0 = lendo chave, 1 = lendo valor
+ch = V('ch')            # current byte
+live = V('live')        # 1 while the request has not ended
+go = V('go')            # loop control
+hgo = V('hgo')          # same, for the header loop
+inval = V('inval')      # parser: 0 = reading a key, 1 = reading a value
 is_post = V('is_post')
-hasq = V('hasq')        # o path terminou em '?'
-pgo = V('pgo')          # ainda lendo o path
+hasq = V('hasq')        # the path ended with '?'
+pgo = V('pgo')          # still reading the path
 route = V('route')
 view = V('view')
-lay = V('lay')          # layout da página
+lay = V('lay')          # page layout
 installed = V('installed')
 logged = V('logged')
 flag = V('flag')
 flag2 = V('flag2')
-col = V('col')          # coluna atual ao renderizar um resultado
-raw = V('raw')          # coluna atual não deve ser escapada
+col = V('col')          # current column while rendering a result
+raw = V('raw')          # current column must not be escaped
 anyrow = V('anyrow')
-err = V('err')          # mostrar mensagem de erro no formulário
+err = V('err')          # show an error message in the form
 notfound = V('notfound')
 
 # ---------------------------------------------------------------------------
-# Rotas (as mesmas URLs do WordPress)
+# Routes (the same URLs WordPress uses)
 # ---------------------------------------------------------------------------
 (R_HOME, R_LOGIN, R_ADMIN, R_NEW, R_POST, R_COMMENTS, R_COMMENT, R_INSTALL,
  R_CSS, R_ACSS, R_FEED, R_GOLOGIN, R_GOINSTALL) = range(1, 14)
@@ -68,7 +69,7 @@ ROUTES = [
 L_PUB, L_ADM, L_LGN = 1, 2, 3
 
 # ---------------------------------------------------------------------------
-# Protocolo com a ponte de E/S
+# Protocol spoken with the I/O bridge
 # ---------------------------------------------------------------------------
 
 
@@ -77,7 +78,7 @@ def sql_exec(sql):
 
 
 def query_flag(sql, f):
-    """f = 1 se a consulta devolveu ao menos uma linha."""
+    """f = 1 if the query returned at least one row."""
     b.out(b'\x03' + sql.encode() + b'\x02')
     b.clear(f)
     b.read(ch)
@@ -89,24 +90,24 @@ def query_flag(sql, f):
 
 
 def render(sql, template, anyflag=None):
-    """Roda a consulta e imprime `template` uma vez por linha.
+    """Run the query and print `template` once per row.
 
-    {}  = próxima coluna, com escape de HTML
-    {!} = próxima coluna, crua
+    {}  = next column, HTML-escaped
+    {!} = next column, raw
     """
     pieces, raws = tpl(template)
     b.out(b'\x03' + sql.encode() + b'\x02')
     b.read(ch)
     with b.while_(ch):
         with b.switch(ch) as sw:
-            with sw.case(0x1E):                       # início de linha
+            with sw.case(0x1E):                       # start of row
                 b.out(pieces[0])
                 b.clear(col)
                 if raws:
                     b.set(raw, 1 if 0 in raws else 0)
                 if anyflag is not None:
                     b.set(anyflag, 1)
-            with sw.case(0x1F):                       # fim de coluna
+            with sw.case(0x1F):                       # end of column
                 b.inc(col, 1)
                 with b.switch(col) as s2:
                     for i in range(1, len(pieces)):
@@ -114,7 +115,7 @@ def render(sql, template, anyflag=None):
                             b.out(pieces[i])
                             if raws:
                                 b.set(raw, 1 if i in raws else 0)
-            with sw.default():                        # byte de dado
+            with sw.default():                        # data byte
                 if raws:
                     for yes in b.ifelse(raw):
                         if yes:
@@ -147,15 +148,15 @@ def redirect(location, extra=''):
           '\r\nConnection: close\r\n\r\n')
 
 # ---------------------------------------------------------------------------
-# Parser HTTP
+# HTTP parser
 # ---------------------------------------------------------------------------
 
 
 def rd():
-    """Lê um byte da requisição em ch; depois do byte 0 final, sempre 0.
+    """Read one request byte into ch; after the final 0 byte, always 0.
 
-    Nunca lê além do fim da requisição: o que vem depois no stdin são
-    respostas do banco.
+    Never reads past the end of the request: whatever follows on stdin is
+    database replies.
     """
     b.clear(ch)
     with b.if_(live):
@@ -180,10 +181,10 @@ SFX = "' AS TEXT))\x02"
 
 
 def parse_params(space_ends):
-    """a=1&b=2 (query string ou corpo urlencoded) -> um INSERT por par.
+    """a=1&b=2 (query string or urlencoded body) -> one INSERT per pair.
 
-    Cada byte vira dois dígitos hexadecimais dentro de X'..', então nada do
-    que o cliente manda consegue sair do literal.
+    Every byte becomes two hexadecimal digits inside X'..', so nothing the
+    client sends can break out of the literal.
     """
     b.out(PFX)
     b.set(go, 1)
@@ -225,14 +226,14 @@ def parse_params(space_ends):
 
 
 def parse_request():
-    # --- método: só interessa se começa com 'P' (POST)
+    # --- method: all that matters is whether it starts with 'P' (POST)
     rd()
     with b.switch(ch) as sw:
         with sw.case(ord('P')):
             b.set(is_post, 1)
     skip_until(32)
 
-    # --- path: um caractere em cada célula P[i]
+    # --- path: one character in each P[i] cell
     b.set(pgo, 1)
 
     def path_end(sw):
@@ -249,7 +250,7 @@ def parse_request():
                 path_end(sw)
                 with sw.default():
                     b.move(ch, cell)
-    with b.while_(pgo):                # path maior que o buffer: 404
+    with b.while_(pgo):                # path longer than the buffer: 404
         b.clear(route)
         b.set(notfound, 1)
         rd()
@@ -259,14 +260,14 @@ def parse_request():
     # --- query string
     with b.if_(hasq):
         parse_params(space_ends=True)
-    skip_until(10)                     # resto da linha ("HTTP/1.1")
+    skip_until(10)                     # rest of the line ("HTTP/1.1")
 
-    # --- cabeçalhos: cada linha "Nome: valor" vira uma linha da tabela hdr
+    # --- headers: each "Name: value" line becomes a row of the hdr table
     b.set(hgo, 1)
     with b.while_(hgo):
         rd()
         with b.switch(ch) as sw:
-            with sw.case(0, 10):       # linha em branco: fim dos cabeçalhos
+            with sw.case(0, 10):       # blank line: end of headers
                 b.clear(hgo)
             with sw.case(13):
                 pass
@@ -295,19 +296,19 @@ def parse_request():
                 b.clear(inval)
                 b.out(SFX)
 
-    # --- corpo
+    # --- body
     with b.if_(is_post):
         parse_params(space_ends=False)
-    with b.while_(live):               # descarta o que sobrar até o 0 final
+    with b.while_(live):               # discard whatever is left up to the final 0
         rd()
 
 
 def match_route():
-    """Compara o path com cada rota, caractere a caractere.
+    """Compare the path with each route, character by character.
 
-    Subtrai o literal direto nas células do path (acompanhando em tempo de
-    montagem quanto já foi subtraído de cada uma) e aninha testes "== 0"
-    usando as duas células de rascunho ao lado de cada caractere.
+    Subtracts the literal directly from the path cells (tracking at assembly
+    time how much has already been subtracted from each one) and nests
+    "== 0" tests using the two scratch cells next to each character.
     """
     off = [0] * len(b.P)
     for path, code in ROUTES:
@@ -340,12 +341,12 @@ def OPT(k):
 
 
 def DATE(c):
-    return f"strftime('%d/%m/%Y %H:%M',{c},'localtime')"
+    return f"strftime('%Y-%m-%d %H:%M',{c},'localtime')"
 
 
 def NCOMM(post):
-    return ("(SELECT CASE count(*) WHEN 0 THEN 'Nenhum comentário' "
-            "WHEN 1 THEN '1 comentário' ELSE count(*)||' comentários' END "
+    return ("(SELECT CASE count(*) WHEN 0 THEN 'No comments' "
+            "WHEN 1 THEN '1 comment' ELSE count(*)||' comments' END "
             f"FROM comments WHERE post_id={post})")
 
 
@@ -380,21 +381,21 @@ SCHEMA = [
     "author TEXT,content TEXT,created TEXT)",
     "CREATE TABLE sessions(token TEXT PRIMARY KEY,user_id INTEGER,created TEXT)",
     f"INSERT INTO options VALUES('blogname',coalesce(nullif(trim({P('weblog_title')}),''),"
-    "'Meu blog em brainfuck'))",
-    "INSERT INTO options VALUES('blogdescription','Só mais um site BrainPress')",
+    "'My brainfuck blog'))",
+    "INSERT INTO options VALUES('blogdescription','Just another BrainPress site')",
     f"INSERT INTO users(login,salt) VALUES(trim({P('user_name')}),lower(hex(randomblob(16))))",
     f"UPDATE users SET pass=pwhash(CAST({P('admin_password')} AS BLOB),salt)",
     "INSERT INTO posts(type,status,title,content,created,modified) VALUES('post','publish',"
-    "'Olá, mundo!','Boas-vindas ao BrainPress. Esse é o seu primeiro post. "
-    "Edite-o ou exclua-o, e então comece a escrever!'||char(10)||char(10)||"
-    "'Cada byte desta página foi impresso por um programa em <b>brainfuck</b>: "
-    "o parser HTTP, o roteador, os templates e o SQL.',datetime('now'),datetime('now'))",
+    "'Hello world!','Welcome to BrainPress. This is your first post. "
+    "Edit or delete it, then start writing!'||char(10)||char(10)||"
+    "'Every byte of this page was printed by a program written in <b>brainfuck</b>: "
+    "the HTTP parser, the router, the templates and the SQL.',datetime('now'),datetime('now'))",
     "INSERT INTO posts(type,status,title,content,created,modified) VALUES('page','publish',"
-    "'Página de exemplo','Esta é uma página de exemplo. Diferente dos posts, ela fica "
-    "fixa no menu do site.',datetime('now'),datetime('now'))",
+    "'Sample Page','This is an example page. Unlike posts, it stays "
+    "in the site menu.',datetime('now'),datetime('now'))",
     "INSERT INTO comments(post_id,author,content,created) VALUES(1,"
-    "'Um comentarista do BrainPress','Olá, isso é um comentário.'||char(10)||"
-    "'Para excluí-lo, acesse o painel e vá em Comentários.',datetime('now'))",
+    "'A BrainPress Commenter','Hi, this is a comment.'||char(10)||"
+    "'To delete it, log in and go to Comments in the dashboard.',datetime('now'))",
     "COMMIT",
 ]
 
@@ -406,7 +407,7 @@ HTML_HEADERS = ('Content-Type: text/html; charset=utf-8\r\n'
                 'Cache-Control: no-store\r\n'
                 'X-Powered-By: brainfuck\r\n'
                 'Connection: close\r\n\r\n')
-HEAD_OPEN = ('<!DOCTYPE html>\n<html lang="pt-BR"><head><meta charset="utf-8">'
+HEAD_OPEN = ('<!DOCTYPE html>\n<html lang="en"><head><meta charset="utf-8">'
              '<meta name="viewport" content="width=device-width,initial-scale=1">')
 ADMIN_CSS_LINK = '<link rel="stylesheet" href="/wp-admin/css/wp-admin.css">'
 
@@ -490,33 +491,33 @@ td form{display:inline;margin:0}
 
 POST_IN_LIST = (
     '<article class="post"><h2 class="entry-title"><a href="/?p={}">{}</a></h2>'
-    '<div class="entry-meta">Publicado em {} · <a href="/?p={}#comments">{}</a></div>'
+    '<div class="entry-meta">Posted on {} · <a href="/?p={}#comments">{}</a></div>'
     '<div class="entry-content">{!}</div>'
-    '<p class="more-link"{}><a href="/?p={}">Continuar lendo →</a></p></article>')
+    '<p class="more-link"{}><a href="/?p={}">Continue reading →</a></p></article>')
 
 COMMENT_FORM = (
     '</ol><form class="comment-form" method="post" action="/wp-comments-post.php">'
-    '<h3>Deixe um comentário</h3>'
+    '<h3>Leave a comment</h3>'
     '<input type="hidden" name="comment_post_ID" value="{}">'
-    '<p><label>Nome<br><input name="author" maxlength="60"></label></p>'
-    '<p><label>Comentário<br><textarea name="comment" rows="5" required></textarea></label></p>'
-    '<button>Publicar comentário</button></form></section>')
+    '<p><label>Name<br><input name="author" maxlength="60"></label></p>'
+    '<p><label>Comment<br><textarea name="comment" rows="5" required></textarea></label></p>'
+    '<button>Post comment</button></form></section>')
 
 EDIT_FORM = (
     '<h1>{}</h1><form class="editor" method="post" action="/wp-admin/post.php">'
     '<input type="hidden" name="action" value="editpost">'
     '<input type="hidden" name="post_ID" value="{}">'
-    '<input class="title" name="post_title" placeholder="Adicione um título" value="{}" required>'
-    '<textarea name="content" rows="18" placeholder="Comece a escrever…">\n{}</textarea>'
-    '<p class="hint">HTML é permitido. Use &lt;!--more--&gt; para cortar o post na página inicial.</p>'
-    '<div class="meta"><label>Tipo <select name="post_type">'
-    '<option value="post"{}>Post</option><option value="page"{}>Página</option></select></label>'
+    '<input class="title" name="post_title" placeholder="Add title" value="{}" required>'
+    '<textarea name="content" rows="18" placeholder="Start writing…">\n{}</textarea>'
+    '<p class="hint">HTML is allowed. Use &lt;!--more--&gt; to cut the post on the home page.</p>'
+    '<div class="meta"><label>Type <select name="post_type">'
+    '<option value="post"{}>Post</option><option value="page"{}>Page</option></select></label>'
     '<label>Status <select name="post_status">'
-    '<option value="publish"{}>Publicado</option><option value="draft"{}>Rascunho</option></select></label>'
+    '<option value="publish"{}>Published</option><option value="draft"{}>Draft</option></select></label>'
     '<button class="button-primary">{}</button></div></form>')
 
 # ===========================================================================
-# O PROGRAMA
+# THE PROGRAM
 # ===========================================================================
 
 b.inc(live, 1)
@@ -526,7 +527,7 @@ parse_request()
 with b.ifnot(notfound):
     match_route()
 
-# --- instalado? logado? -----------------------------------------------------
+# --- installed? logged in? --------------------------------------------------
 query_flag("SELECT 1 FROM sqlite_master WHERE type='table' AND name='options'",
            installed)
 for yes in b.ifelse(installed):
@@ -549,7 +550,7 @@ for yes in b.ifelse(installed):
             with sw.default():
                 b.set(route, R_GOINSTALL)
 
-# --- controlador: executa ações e decide a view -----------------------------
+# --- controller: runs actions and picks the view ----------------------------
 with b.switch(route) as sw:
     with sw.case(R_HOME):
         query_flag("SELECT 1 FROM param WHERE k IN('p','page_id')", flag)
@@ -633,7 +634,7 @@ with b.switch(route) as sw:
         for post in b.ifelse(is_post):
             if post:
                 sql_exec("INSERT INTO comments(post_id,author,content,created) SELECT p.id,"
-                         f"substr(coalesce(nullif(trim({P('author')}),''),'Anônimo'),1,60),"
+                         f"substr(coalesce(nullif(trim({P('author')}),''),'Anonymous'),1,60),"
                          f"substr(trim(replace({P('comment')},char(13),'')),1,4000),datetime('now') "
                          f"FROM posts p WHERE p.id=CAST({P('comment_post_ID')} AS INTEGER) "
                          "AND p.type='post' AND p.status='publish' "
@@ -674,7 +675,7 @@ with b.switch(route) as sw:
               '<rss version="2.0"><channel>')
         render(f"SELECT {OPT('blogname')},{HOST},{OPT('blogdescription')}",
                '<title>{}</title><link>http://{}/</link><description>{}</description>'
-               '<language>pt-BR</language><generator>BrainPress (brainfuck)</generator>')
+               '<language>en</language><generator>BrainPress (brainfuck)</generator>')
         render(f"SELECT title,{HOST},id,{HOST},id,{RFC822},content FROM posts "
                f"WHERE {PUBLISHED} ORDER BY id DESC LIMIT 10",
                '<item><title>{}</title><link>http://{}/?p={}</link>'
@@ -691,7 +692,7 @@ with b.switch(route) as sw:
     with sw.default():
         b.set(view, V_404)
 
-# --- view: cabeçalho da página ----------------------------------------------
+# --- view: page header ------------------------------------------------------
 with b.switch(view) as sw:
     with sw.case(V_LIST, V_SINGLE):
         b.set(lay, L_PUB)
@@ -720,43 +721,43 @@ with b.switch(lay) as sw:
                '<link rel="alternate" type="application/rss+xml" title="Feed" href="/feed/">'
                '</head><body>')
         with b.if_(logged):
-            b.out('<div id="wpadminbar"><a href="/wp-admin/">⚙ Painel</a>'
-                  '<a href="/wp-admin/post-new.php">+ Novo</a>')
+            b.out('<div id="wpadminbar"><a href="/wp-admin/">⚙ Dashboard</a>'
+                  '<a href="/wp-admin/post-new.php">+ New</a>')
             render(f"SELECT id FROM posts WHERE id={PID}",
-                   '<a href="/wp-admin/post.php?post={}&amp;action=edit">✎ Editar</a>')
+                   '<a href="/wp-admin/post.php?post={}&amp;action=edit">✎ Edit</a>')
             b.out('<form method="post" action="/wp-login.php?action=logout">'
-                  '<button>Sair</button></form></div>')
+                  '<button>Log out</button></form></div>')
         render(f"SELECT {OPT('blogname')},{OPT('blogdescription')}",
                '<header class="site-header"><h1 class="site-title"><a href="/">{}</a></h1>'
-               '<p class="site-description">{}</p><nav class="menu"><a href="/">Início</a>')
+               '<p class="site-description">{}</p><nav class="menu"><a href="/">Home</a>')
         render("SELECT id,title FROM posts WHERE type='page' AND status='publish' ORDER BY id",
                '<a href="/?page_id={}">{}</a>')
-        b.out('<form action="/"><input type="search" name="s" placeholder="Pesquisar…">'
-              '<button>Buscar</button></form></nav></header><main>')
+        b.out('<form action="/"><input type="search" name="s" placeholder="Search…">'
+              '<button>Search</button></form></nav></header><main>')
 
     with sw.case(L_ADM):
-        b.out('<title>Painel ‹ BrainPress</title>' + ADMIN_CSS_LINK +
+        b.out('<title>Dashboard ‹ BrainPress</title>' + ADMIN_CSS_LINK +
               '</head><body><div id="adminmenu"><div class="brand">BrainPress</div>'
               '<a href="/wp-admin/">Posts</a>'
-              '<a href="/wp-admin/post-new.php">Adicionar novo</a>'
-              '<a href="/wp-admin/edit-comments.php">Comentários</a>'
-              '<a href="/">Ver site</a>'
+              '<a href="/wp-admin/post-new.php">Add new</a>'
+              '<a href="/wp-admin/edit-comments.php">Comments</a>'
+              '<a href="/">View site</a>'
               '<form method="post" action="/wp-login.php?action=logout">'
-              '<button>Sair</button></form></div><div id="wpbody">')
+              '<button>Log out</button></form></div><div id="wpbody">')
         render("SELECT '' FROM param WHERE k='message' AND v='1' LIMIT 1",
-               '<div class="notice">Alterações salvas.</div>')
+               '<div class="notice">Changes saved.</div>')
         render("SELECT '' FROM param WHERE k='message' AND v='2' LIMIT 1",
-               '<div class="notice">Item excluído.</div>')
+               '<div class="notice">Item deleted.</div>')
 
     with sw.case(L_LGN):
         b.out('<title>BrainPress</title>' + ADMIN_CSS_LINK +
               '</head><body><div id="login"><h1 class="logo">+[&gt;.&lt;-]</h1>')
 
-# --- view: corpo --------------------------------------------------------------
+# --- view: body -------------------------------------------------------------
 with b.switch(view) as sw:
     with sw.case(V_LIST):
         render(f"SELECT {P('s')} WHERE {SEARCHING}",
-               '<h2 class="page-title">Resultados da busca por “{}”</h2>')
+               '<h2 class="page-title">Search results for “{}”</h2>')
         render("SELECT id,title," + DATE('created') + ",id," + NCOMM('posts.id') + ","
                f"CASE WHEN {MORE}>0 THEN substr(content,1,{MORE}-1) ELSE content END,"
                f"CASE WHEN {MORE}>0 THEN '' ELSE ' hidden' END,id "
@@ -766,20 +767,20 @@ with b.switch(view) as sw:
                f"OFFSET CASE WHEN {SEARCHING} THEN 0 ELSE ({PAGED}-1)*5 END",
                POST_IN_LIST, anyflag=anyrow)
         with b.ifnot(anyrow):
-            b.out('<p class="post">Nada encontrado por aqui.</p>')
+            b.out('<p class="post">Nothing found here.</p>')
         b.out('<nav class="pagination"><span>')
         render(f"SELECT {PAGED}-1 WHERE {PAGED}>1 AND NOT {SEARCHING}",
-               '<a href="/?paged={}">← Posts mais recentes</a>')
+               '<a href="/?paged={}">← Newer posts</a>')
         b.out('</span><span>')
         render(f"SELECT {PAGED}+1 WHERE NOT {SEARCHING} "
                f"AND (SELECT count(*) FROM posts WHERE {PUBLISHED})>{PAGED}*5",
-               '<a href="/?paged={}">Posts mais antigos →</a>')
+               '<a href="/?paged={}">Older posts →</a>')
         b.out('</span></nav>')
 
     with sw.case(V_SINGLE):
         render(f"SELECT title,{DATE('created')},content FROM posts WHERE {THIS_POST}",
                '<article class="post"><h2 class="entry-title">{}</h2>'
-               '<div class="entry-meta">Publicado em {}</div>'
+               '<div class="entry-meta">Posted on {}</div>'
                '<div class="entry-content">{!}</div></article>')
         render(f"SELECT {NCOMM('posts.id')} FROM posts WHERE {THIS_POST} AND type='post'",
                '<section id="comments"><h3>{}</h3><ol class="comment-list">')
@@ -790,46 +791,46 @@ with b.switch(view) as sw:
         render(f"SELECT id FROM posts WHERE {THIS_POST} AND type='post'", COMMENT_FORM)
 
     with sw.case(V_404):
-        b.out('<article class="post"><h2 class="entry-title">Oops! Página não encontrada.</h2>'
-              '<div class="entry-content">Nada foi encontrado neste endereço. '
-              'Que tal tentar uma busca?</div></article>')
+        b.out('<article class="post"><h2 class="entry-title">Oops! Page not found.</h2>'
+              '<div class="entry-content">Nothing was found at this address. '
+              'Maybe try a search?</div></article>')
 
     with sw.case(V_DASH):
         b.out('<h1>Posts <a class="page-title-action" href="/wp-admin/post-new.php">'
-              'Adicionar novo</a></h1>')
+              'Add new</a></h1>')
         render("SELECT (SELECT count(*) FROM posts WHERE type='post'),"
                "(SELECT count(*) FROM posts WHERE type='page'),(SELECT count(*) FROM comments)",
-               '<p class="glance">{} posts · {} páginas · {} comentários</p>')
-        b.out('<table><thead><tr><th>Título</th><th>Tipo</th><th>Status</th>'
-              '<th>Comentários</th><th>Data</th><th></th></tr></thead><tbody>')
-        render("SELECT id,coalesce(nullif(title,''),'(sem título)'),"
-               "CASE type WHEN 'page' THEN 'Página' ELSE 'Post' END,"
-               "CASE status WHEN 'publish' THEN 'Publicado' ELSE 'Rascunho' END,"
+               '<p class="glance">{} posts · {} pages · {} comments</p>')
+        b.out('<table><thead><tr><th>Title</th><th>Type</th><th>Status</th>'
+              '<th>Comments</th><th>Date</th><th></th></tr></thead><tbody>')
+        render("SELECT id,coalesce(nullif(title,''),'(no title)'),"
+               "CASE type WHEN 'page' THEN 'Page' ELSE 'Post' END,"
+               "CASE status WHEN 'publish' THEN 'Published' ELSE 'Draft' END,"
                "(SELECT count(*) FROM comments WHERE post_id=posts.id),"
                + DATE('created') + ",id,id FROM posts ORDER BY id DESC",
                '<tr><td><a class="row-title" href="/wp-admin/post.php?post={}&amp;action=edit">{}</a></td>'
                '<td>{}</td><td>{}</td><td>{}</td><td>{}</td>'
-               '<td><a href="/?p={}">Ver</a> · <form method="post" action="/wp-admin/post.php">'
+               '<td><a href="/?p={}">View</a> · <form method="post" action="/wp-admin/post.php">'
                '<input type="hidden" name="action" value="delete">'
                '<input type="hidden" name="post_ID" value="{}">'
-               '<button class="link-delete" onclick="return confirm(\'Excluir este item?\')">'
-               'Excluir</button></form></td></tr>')
+               '<button class="link-delete" onclick="return confirm(\'Delete this item?\')">'
+               'Delete</button></form></td></tr>')
         b.out('</tbody></table>')
 
     with sw.case(V_EDIT):
-        render("SELECT CASE WHEN p.id IS NULL THEN 'Adicionar novo post' ELSE 'Editar post' END,"
+        render("SELECT CASE WHEN p.id IS NULL THEN 'Add new post' ELSE 'Edit post' END,"
                "coalesce(p.id,''),coalesce(p.title,''),coalesce(p.content,''),"
                "CASE WHEN p.type='page' THEN '' ELSE ' selected' END,"
                "CASE WHEN p.type='page' THEN ' selected' ELSE '' END,"
                "CASE WHEN p.status='draft' THEN '' ELSE ' selected' END,"
                "CASE WHEN p.status='draft' THEN ' selected' ELSE '' END,"
-               "CASE WHEN p.id IS NULL THEN 'Publicar' ELSE 'Atualizar' END "
+               "CASE WHEN p.id IS NULL THEN 'Publish' ELSE 'Update' END "
                f"FROM (SELECT CAST({P('post')} AS INTEGER) AS pid) q "
                "LEFT JOIN posts p ON p.id=q.pid", EDIT_FORM)
 
     with sw.case(V_COMMENTS):
-        b.out('<h1>Comentários</h1><table><thead><tr><th>Autor</th><th>Comentário</th>'
-              '<th>Em resposta a</th><th></th></tr></thead><tbody>')
+        b.out('<h1>Comments</h1><table><thead><tr><th>Author</th><th>Comment</th>'
+              '<th>In response to</th><th></th></tr></thead><tbody>')
         render("SELECT c.author," + DATE('c.created') + ",c.content,c.post_id,"
                "coalesce(p.title,'?'),c.id FROM comments c "
                "LEFT JOIN posts p ON p.id=c.post_id ORDER BY c.id DESC",
@@ -837,41 +838,41 @@ with b.switch(view) as sw:
                '<td><a href="/?p={}#comments">{}</a></td>'
                '<td><form method="post" action="/wp-admin/edit-comments.php">'
                '<input type="hidden" name="c" value="{}">'
-               '<button class="link-delete">Excluir</button></form></td></tr>')
+               '<button class="link-delete">Delete</button></form></td></tr>')
         b.out('</tbody></table>')
 
     with sw.case(V_LOGIN):
         with b.if_(err):
-            b.out('<p class="error"><b>Erro:</b> nome de usuário ou senha incorretos.</p>')
+            b.out('<p class="error"><b>Error:</b> incorrect username or password.</p>')
         render("SELECT '' FROM param WHERE k='loggedout' LIMIT 1",
-               '<p class="message">Você saiu da sua conta.</p>')
+               '<p class="message">You are now logged out.</p>')
         render("SELECT '' FROM param WHERE k='installed' LIMIT 1",
-               '<p class="message">Instalação concluída! Acesse com o usuário que você criou.</p>')
+               '<p class="message">Installation complete! Log in with the user you just created.</p>')
         b.out('<form method="post" action="/wp-login.php">'
-              '<label>Nome de usuário<input name="log" autofocus required></label>'
-              '<label>Senha<input type="password" name="pwd" required></label>'
-              '<button class="button-primary">Acessar</button></form>'
-              '<p class="back"><a href="/">← Ir para o blog</a></p>')
+              '<label>Username<input name="log" autofocus required></label>'
+              '<label>Password<input type="password" name="pwd" required></label>'
+              '<button class="button-primary">Log in</button></form>'
+              '<p class="back"><a href="/">← Go to the blog</a></p>')
 
     with sw.case(V_INSTALL):
         with b.if_(err):
-            b.out('<p class="error"><b>Erro:</b> informe um nome de usuário e uma senha '
-                  'com pelo menos 6 caracteres.</p>')
-        b.out('<form method="post" action="/wp-admin/install.php"><h2>Olá!</h2>'
-              '<p>Boas-vindas à famosa instalação de cinco minutos do BrainPress. '
-              'Preencha os dados abaixo e você estará a caminho de usar a plataforma de '
-              'publicação mais ilegível do mundo.</p>'
-              '<label>Título do site<input name="weblog_title"></label>'
-              '<label>Nome de usuário<input name="user_name" required></label>'
-              '<label>Senha<input type="password" name="admin_password" minlength="6" required></label>'
-              '<button class="button-primary">Instalar BrainPress</button></form>')
+            b.out('<p class="error"><b>Error:</b> enter a username and a password '
+                  'with at least 6 characters.</p>')
+        b.out('<form method="post" action="/wp-admin/install.php"><h2>Welcome</h2>'
+              '<p>Welcome to the famous five-minute BrainPress installation process! '
+              'Just fill in the information below and you will be on your way to using the '
+              'most unreadable publishing platform in the world.</p>'
+              '<label>Site title<input name="weblog_title"></label>'
+              '<label>Username<input name="user_name" required></label>'
+              '<label>Password<input type="password" name="admin_password" minlength="6" required></label>'
+              '<button class="button-primary">Install BrainPress</button></form>')
 
-# --- view: rodapé -------------------------------------------------------------
+# --- view: footer -----------------------------------------------------------
 with b.switch(lay) as sw:
     with sw.case(L_PUB):
-        b.out('</main><footer class="site-footer">Orgulhosamente mantido com '
-              '<a href="https://pt.wikipedia.org/wiki/Brainfuck">brainfuck</a> · '
-              '<a href="/feed/">RSS</a> · <a href="/wp-login.php">Acessar</a>'
+        b.out('</main><footer class="site-footer">Proudly powered by '
+              '<a href="https://en.wikipedia.org/wiki/Brainfuck">brainfuck</a> · '
+              '<a href="/feed/">RSS</a> · <a href="/wp-login.php">Log in</a>'
               '</footer></body></html>\n')
     with sw.case(L_ADM):
         b.out('</div></body></html>\n')
@@ -880,11 +881,11 @@ with b.switch(lay) as sw:
 
 # ---------------------------------------------------------------------------
 if __name__ == '__main__':
-    header = ('BrainPress  um blog em brainfuck\n'
-              'Arquivo gerado por brainpress py  nao edite a mao\n\n')
+    header = ('BrainPress  a blog written in brainfuck\n'
+              'Generated by brainpress py  do not edit by hand\n\n')
     src = b.source(header=header)
     path = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'blog.bf')
     with open(path, 'w') as f:
         f.write(src)
     n = sum(src.count(c) for c in '+-<>[].,')
-    print(f'blog.bf: {n} comandos de brainfuck, {b.cells} células de fita')
+    print(f'blog.bf: {n} brainfuck commands, {b.cells} tape cells')

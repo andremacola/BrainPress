@@ -1,20 +1,19 @@
-"""bfmacro — um macro-montador minúsculo que emite brainfuck.
+"""bfmacro — a tiny macro assembler that emits brainfuck.
 
-Não existe "runtime": cada método abaixo apenas escreve os 8 comandos de
-brainfuck em uma lista. O ponteiro de dados é rastreado em tempo de montagem
-(todo laço emitido é balanceado), então `to(celula)` sabe quantos < ou >
-precisa escrever.
+There is no "runtime": each method below only appends the 8 brainfuck commands
+to a list. The data pointer is tracked at assembly time (every emitted loop is
+balanced), so `to(cell)` knows how many < or > it has to write.
 
-Mapa da fita:
+Tape map:
 
-    [ variáveis ][ divmod x6 ][ saída x5 ][ temporários ][ triplas ][ caminho ]
+    [ variables ][ divmod x6 ][ output x5 ][ temporaries ][ triples ][ path ]
 
-  - variáveis:   células nomeadas (flags, o byte atual, etc.)
-  - divmod:      6 células usadas pelo algoritmo clássico de divisão
-  - saída:       células usadas para imprimir texto literal
-  - temporários: rascunho para if/cópias
-  - triplas:     grupos (t, f, z) usados pelo `switch`
-  - caminho:     o path da URL, 1 caractere a cada 3 células (x, f, z)
+  - variables:   named cells (flags, the current byte, etc.)
+  - divmod:      6 cells used by the classic division algorithm
+  - output:      cells used to print literal text
+  - temporaries: scratch space for ifs and copies
+  - triples:     (t, f, z) groups used by `switch`
+  - path:        the URL path, 1 character every 3 cells (x, f, z)
 """
 import heapq
 import re
@@ -25,11 +24,11 @@ DIVMOD = '[->-[>+>>]>[+[-<+>]>+>>]<<<<<]'
 
 
 class Switch:
-    """switch(var) com casos constantes.
+    """switch(var) with constant cases.
 
-    Usa três células vizinhas (t, f, z). `t` recebe uma cópia de var e vai
-    sendo decrementada até cada constante; o teste "t == 0" é o idioma
-    não-destrutivo   f+ t[>-]>[< corpo >->]<<   que não precisa copiar nada.
+    Uses three neighbouring cells (t, f, z). `t` receives a copy of var and
+    is decremented down to each constant in turn; the "t == 0" test is the
+    non-destructive idiom   f+ t[>-]>[< body >->]<<   which copies nothing.
     """
 
     def __init__(self, b, var):
@@ -112,9 +111,9 @@ class BF:
         a += 3 * plen
         self.cells = a
 
-    # ---- alocação -------------------------------------------------------
+    # ---- allocation -----------------------------------------------------
     def var(self, name):
-        assert self._nv < self._vmax, 'sem espaço para variáveis'
+        assert self._nv < self._vmax, 'out of variable cells'
         c = self._vbase + self._nv
         self._nv += 1
         self.names[name] = c
@@ -132,7 +131,7 @@ class BF:
     def _untri(self, c):
         heapq.heappush(self._trifree, c)
 
-    # ---- primitivas -----------------------------------------------------
+    # ---- primitives -----------------------------------------------------
     def emit(self, s):
         self.code.append(s)
 
@@ -180,16 +179,16 @@ class BF:
                 self.inc(d, 1)
 
     def copy(self, src, dst):
-        """dst += src (preserva src)"""
+        """dst += src (src is preserved)"""
         t = self.tmp()
         self.move(src, dst, t)
         self.move(t, src)
         self.free(t)
 
-    # ---- controle de fluxo ---------------------------------------------
+    # ---- control flow ---------------------------------------------------
     @contextmanager
     def if_(self, c):
-        """if (c != 0) — não destrói c; o corpo pode alterar c."""
+        """if (c != 0) — does not destroy c; the body may change c."""
         t = self.tmp()
         self.copy(c, t)
         self.to(t)
@@ -219,7 +218,7 @@ class BF:
         self.free(t)
 
     def ifelse(self, c):
-        """Uso:  for sim in b.ifelse(c):  if sim: ...  else: ..."""
+        """Usage:  for yes in b.ifelse(c):  if yes: ...  else: ..."""
         t = self.tmp()
         e = self.tmp()
         self.copy(c, t)
@@ -244,14 +243,13 @@ class BF:
         yield sw
         sw.close()
 
-    # ---- texto literal --------------------------------------------------
+    # ---- literal text ---------------------------------------------------
     def out(self, data):
-        """Imprime bytes literais.
+        """Print literal bytes.
 
-        Usa 5 células e, para cada byte, escolhe gulosamente a célula mais
-        barata (distância do ponteiro + diferença de valor). Todas as células
-        de saída valem 0 na entrada e na saída, então isso pode ser usado
-        dentro de qualquer laço ou ramo.
+        Uses 5 cells and, for each byte, greedily picks the cheapest one
+        (pointer distance + value difference). All output cells are 0 on
+        entry and on exit, so this can be used inside any loop or branch.
         """
         if isinstance(data, str):
             data = data.encode('utf-8')
@@ -260,7 +258,7 @@ class BF:
         o = self.O
         vals = [0] * len(o)
         if len(data) >= 24:
-            # semeia 32/64/96/112 com um laço de multiplicação
+            # seed 32/64/96/112 with a multiplication loop
             self.inc(o[0], 16)
             self.to(o[0])
             self.emit('[')
@@ -285,9 +283,9 @@ class BF:
             if vals[i]:
                 self.clear(c)
 
-    # ---- aritmética: hexadecimal ---------------------------------------
+    # ---- arithmetic: hexadecimal ----------------------------------------
     def _divmod(self, d):
-        """D0 = n (posto por quem chama). Resultado: D2 = n % d, D3 = n / d."""
+        """D0 = n (set by the caller). Result: D2 = n % d, D3 = n / d."""
         D = self.D
         self.inc(D + 1, d)
         self.to(D)
@@ -295,7 +293,7 @@ class BF:
         self.clear(D + 1)
 
     def _nib(self, x):
-        """Consome x (0..15) e imprime o dígito hexadecimal."""
+        """Consume x (0..15) and print its hexadecimal digit."""
         D = self.D
         self.move(x, D)
         self._divmod(10)
@@ -309,7 +307,7 @@ class BF:
         self.clear(D + 2)
 
     def emit_hex(self, c):
-        """Imprime o byte em c como dois dígitos hexadecimais."""
+        """Print the byte in c as two hexadecimal digits."""
         D = self.D
         q, r = self.tmp(), self.tmp()
         self.copy(c, D)
@@ -322,46 +320,46 @@ class BF:
         self.free(q)
 
     def emit_nib_of_hexchar(self, c):
-        """c contém um caractere '0'-'9', 'a'-'f' ou 'A'-'F' (de um %XX).
+        """c holds a '0'-'9', 'a'-'f' or 'A'-'F' character (from a %XX).
 
-        Imprime o dígito hexadecimal normalizado. Qualquer outro byte vira
-        *algum* dígito válido — nunca escapa do literal X'..' do SQL.
+        Prints the normalised hexadecimal digit. Any other byte becomes
+        *some* valid digit — it never escapes the SQL X'..' literal.
         """
         D = self.D
         q, r = self.tmp(), self.tmp()
         self.copy(c, D)
         self._divmod(16)
-        self.move(D + 3, q)   # nibble alto: 3 = dígito, 4/6 = letra
-        self.move(D + 2, r)   # nibble baixo
+        self.move(D + 3, q)   # high nibble: 3 = digit, 4/6 = letter
+        self.move(D + 2, r)   # low nibble
         with self.switch(q) as sw:
             with sw.case(4, 6):
                 self.inc(r, 9)
         self.clear(q)
         self.move(r, D)
-        self._divmod(16)      # mod 16, para entradas inválidas
+        self._divmod(16)      # mod 16, for invalid input
         self.clear(D + 3)
         self.move(D + 2, r)
         self._nib(r)
         self.free(r)
         self.free(q)
 
-    # ---- saída ----------------------------------------------------------
+    # ---- output ---------------------------------------------------------
     def source(self, width=100, header=''):
         s = ''.join(self.code)
-        # peephole: cancela pares opostos
+        # peephole: cancel opposite pairs
         pat = re.compile(r'<>|><|\+-|-\+')
         while True:
             s2 = pat.sub('', s)
             if s2 == s:
                 break
             s = s2
-        assert not set(header) & set('+-<>[].,'), 'cabeçalho contém comandos BF'
+        assert not set(header) & set('+-<>[].,'), 'header contains BF commands'
         lines = [s[i:i + width] for i in range(0, len(s), width)]
         return header + '\n'.join(lines) + '\n'
 
 
 def tpl(template):
-    """'a{}b{!}c' -> ([b'a', b'b', b'c'], {1})   ({!} = coluna sem escape)"""
+    """'a{}b{!}c' -> ([b'a', b'b', b'c'], {1})   ({!} = unescaped column)"""
     parts = re.split(r'(\{\}|\{!\})', template)
     pieces = [parts[0].encode('utf-8')]
     raw = set()

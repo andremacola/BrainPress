@@ -1,20 +1,21 @@
 #!/usr/bin/env python3
-"""Ponte de E/S do BrainPress.
+"""BrainPress I/O bridge.
 
-Brainfuck só tem `,` e `.` — não abre socket nem arquivo. Este script é o
-"sistema operacional" do blog e NÃO contém lógica de blog: não conhece
-rotas, HTML, tabelas nem SQL. Ele faz três coisas:
+Brainfuck only has `,` and `.` — it cannot open a socket or a file. This
+script is the blog's "operating system" and contains NO blog logic: it knows
+nothing about routes, HTML, tables or SQL. It does three things:
 
-  1. aceita uma conexão TCP e entrega a requisição HTTP crua, seguida de um
-     byte 0, no stdin de um processo `bfi blog.bf` (um por requisição, CGI);
-  2. devolve ao navegador tudo o que o programa escrever no stdout;
-  3. atende as "syscalls" de banco que o programa escreve no meio da saída:
+  1. accepts a TCP connection and feeds the raw HTTP request, followed by a
+     0 byte, to the stdin of a `bfi blog.bf` process (one per request, CGI);
+  2. sends back to the browser everything the program writes to stdout;
+  3. serves the database "syscalls" the program writes in the middle of its
+     output:
 
-         \\x01 <sql> \\x02   executa, sem resposta
-         \\x03 <sql> \\x02   executa e responde no stdin do programa:
-                             \\x1e col \\x1f col \\x1f ... (por linha), depois \\x00
+         \\x01 <sql> \\x02   execute, no reply
+         \\x03 <sql> \\x02   execute and reply on the program's stdin:
+                             \\x1e col \\x1f col \\x1f ... (per row), then \\x00
 
-Uso:  python3 server.py [porta] [host]
+Usage:  python3 server.py [port] [host]
 """
 import hashlib
 import os
@@ -30,11 +31,11 @@ PROG = os.path.join(HERE, 'blog.bf')
 DB = os.environ.get('BRAINPRESS_DB', os.path.join(HERE, 'blog.db'))
 MAX_REQUEST = 512 * 1024
 TIMEOUT = 20
-CONTROL = bytes([0, 1, 2, 3, 0x1E, 0x1F])  # bytes reservados do protocolo
+CONTROL = bytes([0, 1, 2, 3, 0x1E, 0x1F])  # bytes reserved by the protocol
 
 
 def pwhash(password, salt):
-    """Única função extra exposta ao SQL: hash de senha (PBKDF2-SHA256)."""
+    """The only extra function exposed to SQL: password hashing (PBKDF2-SHA256)."""
     if password is None or salt is None:
         return None
     if isinstance(password, str):
@@ -96,7 +97,7 @@ def run_sql(db, sql, want_rows):
 
 
 def run_bf(request):
-    """Roda blog.bf para uma requisição e devolve a resposta HTTP crua."""
+    """Run blog.bf for one request and return the raw HTTP response."""
     db = sqlite3.connect(DB, isolation_level=None, timeout=10)
     db.text_factory = bytes
     db.create_function('pwhash', 2, pwhash)
@@ -112,7 +113,7 @@ def run_bf(request):
         except OSError:
             pass
 
-    # A requisição vai numa thread: o programa já emite SQL enquanto lê.
+    # The request is fed from a thread: the program emits SQL while it reads.
     threading.Thread(target=feed, daemon=True).start()
 
     out = bytearray()
@@ -154,13 +155,13 @@ def handle(sock, addr):
         if request is None:
             return
         if b'\x00' in request:
-            # 0 é o marcador de fim de requisição: não pode aparecer dentro dela
+            # 0 is the end-of-request marker: it must not appear inside the request
             sock.sendall(b'HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n')
             return
         response = run_bf(request)
         if not response:
             response = (b'HTTP/1.1 500 Internal Server Error\r\n'
-                        b'Connection: close\r\n\r\nbrainfuck morreu.\n')
+                        b'Connection: close\r\n\r\nbrainfuck died.\n')
         sock.sendall(response)
         line = request.split(b'\r\n', 1)[0].decode('latin-1')
         status = response.split(b'\r\n', 1)[0].decode('latin-1')
@@ -181,9 +182,9 @@ def main():
     host = sys.argv[2] if len(sys.argv) > 2 else '127.0.0.1'
     for path in (BFI, PROG):
         if not os.path.exists(path):
-            sys.exit(f'falta {path} — rode `make` primeiro')
+            sys.exit(f'{path} is missing — run `make` first')
     with socket.create_server((host, port)) as srv:
-        print(f'BrainPress em http://{host}:{port}/  (banco: {DB})',
+        print(f'BrainPress at http://{host}:{port}/  (database: {DB})',
               file=sys.stderr)
         while True:
             sock, addr = srv.accept()

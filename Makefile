@@ -1,4 +1,4 @@
-# BrainPress — um blog em brainfuck
+# BrainPress — a blog written in brainfuck
 PORT ?= 8080
 
 all: bfi blog.bf

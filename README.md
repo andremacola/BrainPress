@@ -1,122 +1,122 @@
 # BrainPress
 
-Um blog estilo WordPress cuja lógica inteira roda em **brainfuck**, com **SQLite** como banco.
+A WordPress-style blog whose entire logic runs in **brainfuck**, with **SQLite** as the database.
 
 <p align="center">
-  <img src="screenshots/5-home.png" alt="Página inicial do BrainPress" width="720">
+  <img src="screenshots/5-home.png" alt="BrainPress home page" width="720">
 </p>
 
 ```
-make          # compila o interpretador (bfi) e monta o blog.bf
-make run      # http://127.0.0.1:8080/  -> cai na "instalação de cinco minutos"
-make test     # 66 verificações de ponta a ponta
+make          # builds the interpreter (bfi) and assembles blog.bf
+make run      # http://127.0.0.1:8080/  -> lands on the "five-minute install"
+make test     # 66 end-to-end checks
 ```
 
-Precisa de `gcc` e `python3` (só biblioteca padrão).
+Requires `gcc` and `python3` (standard library only).
 
-## O que ele faz
+## What it does
 
 | WordPress | BrainPress |
 |---|---|
-| Instalação de 5 minutos | `/wp-admin/install.php` cria as tabelas, o usuário e o post "Olá, mundo!" |
-| Login / logout | `/wp-login.php`, sessão por cookie |
-| Painel | `/wp-admin/` lista posts e páginas |
-| Criar, editar, excluir | `/wp-admin/post-new.php`, `/wp-admin/post.php` |
-| Posts e páginas | páginas entram no menu do site (`/?page_id=N`) |
-| Rascunhos | só o admin logado enxerga |
-| Comentários | `/wp-comments-post.php`, moderação em `/wp-admin/edit-comments.php` |
-| `<!--more-->` | corta o post na home e mostra "Continuar lendo" |
-| Busca e paginação | `/?s=termo`, `/?paged=2` |
+| Five-minute install | `/wp-admin/install.php` creates the tables, the user and the "Hello world!" post |
+| Login / logout | `/wp-login.php`, cookie-based session |
+| Dashboard | `/wp-admin/` lists posts and pages |
+| Create, edit, delete | `/wp-admin/post-new.php`, `/wp-admin/post.php` |
+| Posts and pages | pages go into the site menu (`/?page_id=N`) |
+| Drafts | only visible to the logged-in admin |
+| Comments | `/wp-comments-post.php`, moderation at `/wp-admin/edit-comments.php` |
+| `<!--more-->` | cuts the post on the home page and shows "Continue reading" |
+| Search and pagination | `/?s=term`, `/?paged=2` |
 | Feed | `/feed/` (RSS 2.0) |
-| Barra de admin | aparece no site quando logado |
+| Admin bar | shown on the site when logged in |
 
-## Capturas de tela
+## Screenshots
 
-| Instalação | Login |
+| Install | Login |
 |---|---|
-| <img src="screenshots/1-instalacao.png" alt="Instalação de cinco minutos" width="420"> | <img src="screenshots/2-login.png" alt="Tela de login" width="420"> |
+| <img src="screenshots/1-install.png" alt="Five-minute install" width="420"> | <img src="screenshots/2-login.png" alt="Login screen" width="420"> |
 
-| Painel | Editor |
+| Dashboard | Editor |
 |---|---|
-| <img src="screenshots/4-painel.png" alt="Painel com a lista de posts" width="420"> | <img src="screenshots/3-editor.png" alt="Editor de posts" width="420"> |
+| <img src="screenshots/4-dashboard.png" alt="Dashboard with the post list" width="420"> | <img src="screenshots/3-editor.png" alt="Post editor" width="420"> |
 
-| Post com comentários | Moderação de comentários |
+| Post with comments | Comment moderation |
 |---|---|
-| <img src="screenshots/6-post.png" alt="Post individual com comentários" width="420"> | <img src="screenshots/7-comentarios.png" alt="Lista de comentários no painel" width="420"> |
+| <img src="screenshots/6-post.png" alt="Single post with comments" width="420"> | <img src="screenshots/7-comments.png" alt="Comment list in the dashboard" width="420"> |
 
 <p align="center">
-  <img src="screenshots/8-mobile.png" alt="Página inicial no celular" width="260">
+  <img src="screenshots/8-mobile.png" alt="Home page on a phone" width="260">
 </p>
 
-## Como funciona
+## How it works
 
-Brainfuck só sabe ler um byte (`,`) e escrever um byte (`.`). Não abre socket nem arquivo.
-Então o sistema tem três peças:
+Brainfuck can only read one byte (`,`) and write one byte (`.`). It cannot open a socket or a file.
+So the system has three parts:
 
 ```
-navegador ──HTTP──▶ server.py ──stdin──▶ bfi blog.bf
-                        ▲   ◀──stdout──      │
-                        │                    │ SQL escrito no meio da saída
-                        └──── SQLite ◀───────┘
+browser ──HTTP──▶ server.py ──stdin──▶ bfi blog.bf
+                      ▲   ◀──stdout──      │
+                      │                    │ SQL written in the middle of the output
+                      └──── SQLite ◀───────┘
 ```
 
-- **`blog.bf`** — o blog. Cerca de 418 mil comandos, usa 211 células da fita. Faz o parse da
-  requisição HTTP crua (método, path, query string, cabeçalhos, corpo), o url-decode, o
-  roteamento, a checagem de login, a geração de todo o SQL, os templates HTML e o escape.
-- **`server.py`** — a ponte de E/S, o "sistema operacional". Não conhece rotas, HTML, tabelas
-  nem SQL. Entrega a requisição no stdin do programa, devolve o stdout ao navegador e executa
-  no SQLite o que o programa pedir:
-  - `\x01 sql \x02` executa sem resposta;
-  - `\x03 sql \x02` executa e devolve as linhas no stdin (`\x1e col \x1f col \x1f …`, terminando em `\x00`).
+- **`blog.bf`** — the blog. About 412 thousand commands, using 211 tape cells. It parses the raw
+  HTTP request (method, path, query string, headers, body), URL-decodes it, routes it, checks
+  the login, generates all the SQL, and renders and escapes the HTML templates.
+- **`server.py`** — the I/O bridge, the "operating system". It knows nothing about routes, HTML,
+  tables or SQL. It feeds the request to the program's stdin, sends stdout back to the browser
+  and runs on SQLite whatever the program asks for:
+  - `\x01 sql \x02` executes with no reply;
+  - `\x03 sql \x02` executes and returns the rows on stdin (`\x1e col \x1f col \x1f …`, ending in `\x00`).
 
-  A única função extra que ela expõe ao SQL é `pwhash` (PBKDF2), porque o SQLite não tem hash de senha.
-- **`bfi.c`** — interpretador de brainfuck padrão (células de 8 bits, EOF = 0), com as
-  otimizações de sempre. Nada específico do blog.
+  The only extra function it exposes to SQL is `pwhash` (PBKDF2), because SQLite has no password hashing.
+- **`bfi.c`** — a standard brainfuck interpreter (8-bit cells, EOF = 0), with the usual
+  optimisations. Nothing specific to the blog.
 
-### O truque central
+### The central trick
 
-O programa é um transdutor de fluxo: **nunca guarda dados da requisição na fita**, só flags e o
-path da URL.
+The program is a stream transducer: **it never stores request data on the tape**, only flags and
+the URL path.
 
-- Na entrada, cada byte de cada parâmetro vira dois dígitos hexadecimais dentro de um
-  `INSERT INTO param VALUES(CAST(X'…' AS TEXT), …)`. Os parâmetros e cabeçalhos ficam em tabelas
-  temporárias e o resto do SQL os referencia por nome.
-- Na saída, cada byte que o banco devolve passa por um `switch` que escapa `< > & "` e é
-  impresso na hora, intercalado com os pedaços literais do template.
+- On the way in, every byte of every parameter becomes two hexadecimal digits inside an
+  `INSERT INTO param VALUES(CAST(X'…' AS TEXT), …)`. Parameters and headers live in temporary
+  tables and the rest of the SQL refers to them by name.
+- On the way out, every byte the database returns goes through a `switch` that escapes `< > & "`
+  and is printed right away, interleaved with the literal pieces of the template.
 
-Como o dado do cliente só existe em hexadecimal dentro de um literal, não há como injetar SQL;
-como tudo sai escapado, não há XSS (a exceção deliberada é o corpo do post, que aceita HTML do
-admin, como no WordPress).
+Since client data only ever exists as hexadecimal inside a literal, there is no way to inject
+SQL; since everything is escaped on output, there is no XSS (the deliberate exception is the post
+body, which accepts HTML from the admin, as WordPress does).
 
-## Sobre "escrito em brainfuck"
+## About "written in brainfuck"
 
-Ninguém digita 418 mil comandos à mão. `blog.bf` é montado por `brainpress.py` usando
-`bfmacro.py`, um macro-montador de ~370 linhas que só sabe emitir os 8 comandos: ele rastreia
-a posição do ponteiro em tempo de montagem e oferece `if`, `switch`, `while`, cópia, divisão e
-impressão de literais. Não há runtime nem biblioteca: o que roda a cada requisição é o `.bf`.
+Nobody types 412 thousand commands by hand. `blog.bf` is assembled by `brainpress.py` using
+`bfmacro.py`, a ~370-line macro assembler that can only emit the 8 commands: it tracks the
+pointer position at assembly time and offers `if`, `switch`, `while`, copy, division and literal
+printing. There is no runtime and no library: what runs on each request is the `.bf` file.
 
-O `blog.bf` não depende do `bfi`. Um interpretador ingênuo, sem otimização nenhuma, produz a
-mesma saída byte a byte (a home de instalação custa uns 2,9 milhões de passos). Para usar outro
-interpretador, ele precisa ter células de 8 bits com wrap-around e descarregar a saída antes de
-cada leitura.
+`blog.bf` does not depend on `bfi`. A naive interpreter with no optimisations at all produces
+the same output byte for byte (the install page costs about 2.9 million steps). To use another
+interpreter, it needs 8-bit wrapping cells and must flush its output before every read.
 
-## Limites conhecidos
+## Known limits
 
-- É um brinquedo: escute só em `127.0.0.1` (o padrão). Não há HTTPS, limite de tentativas de
-  login nem proteção contra spam nos comentários.
-- CSRF é coberto só por `SameSite=Lax` no cookie e por toda alteração ser `POST`; não há nonces.
-- Um usuário, sem categorias, tags, upload de mídia ou temas.
-- Requisições de até 512 KB; um processo `bfi` por requisição (uma página leva ~30 ms).
-- O path da URL tem no máximo 40 caracteres; acima disso é 404.
+- It is a toy: listen only on `127.0.0.1` (the default). There is no HTTPS, no login rate
+  limiting and no comment spam protection.
+- CSRF is covered only by `SameSite=Lax` on the cookie and by every change being a `POST`; there
+  are no nonces.
+- One user, no categories, tags, media uploads or themes.
+- Requests of up to 512 KB; one `bfi` process per request (a page takes ~30 ms).
+- The URL path is at most 40 characters long; anything longer is a 404.
 
-## Arquivos
+## Files
 
-| Arquivo | O que é |
+| File | What it is |
 |---|---|
-| `brainpress.py` | fonte do blog (rotas, SQL, templates); gera `blog.bf` |
-| `bfmacro.py` | macro-montador que emite brainfuck |
-| `blog.bf` | o blog, em brainfuck |
-| `bfi.c` | interpretador |
-| `server.py` | ponte socket ↔ brainfuck ↔ SQLite |
-| `test_e2e.py` | testes de ponta a ponta |
-| `screenshots/` | capturas de tela |
+| `brainpress.py` | the blog's source (routes, SQL, templates); generates `blog.bf` |
+| `bfmacro.py` | macro assembler that emits brainfuck |
+| `blog.bf` | the blog, in brainfuck |
+| `bfi.c` | interpreter |
+| `server.py` | socket ↔ brainfuck ↔ SQLite bridge |
+| `test_e2e.py` | end-to-end tests |
+| `screenshots/` | screenshots |

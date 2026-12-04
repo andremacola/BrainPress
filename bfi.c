@@ -1,14 +1,14 @@
 /*
- * bfi — interpretador de brainfuck padrão.
+ * bfi — a standard brainfuck interpreter.
  *
- *   - células de 8 bits com wrap-around, fita de 65536 células
- *   - ',' em EOF grava 0
- *   - a saída é descarregada antes de cada ',' (necessário para E/S interativa)
+ *   - 8-bit wrapping cells, 65536-cell tape
+ *   - ',' at EOF stores 0
+ *   - output is flushed before every ',' (required for interactive I/O)
  *
- * Nada aqui é específico do blog: são só os 8 comandos. As únicas
- * "espertezas" são otimizações clássicas que não mudam a semântica:
- * agrupar sequências de + - < >, trocar [-] por "zera célula" e trocar
- * laços de cópia/multiplicação (ex.: [->+>++<<]) por aritmética direta.
+ * Nothing here is specific to the blog: it is just the 8 commands. The only
+ * "clever" bits are classic optimisations that do not change the semantics:
+ * folding runs of + - < >, turning [-] into "clear cell" and turning
+ * copy/multiply loops (e.g. [->+>++<<]) into direct arithmetic.
  */
 #include <stdint.h>
 #include <stdio.h>
@@ -29,19 +29,19 @@ static void die(const char *msg) {
 }
 
 int main(int argc, char **argv) {
-    if (argc != 2) die("uso: bfi programa.bf");
+    if (argc != 2) die("usage: bfi program.bf");
     FILE *f = fopen(argv[1], "rb");
-    if (!f) die("não consegui abrir o programa");
+    if (!f) die("cannot open the program");
     fseek(f, 0, SEEK_END);
     long len = ftell(f);
     fseek(f, 0, SEEK_SET);
     char *src = malloc(len + 1);
-    if (!src || fread(src, 1, len, f) != (size_t)len) die("erro de leitura");
+    if (!src || fread(src, 1, len, f) != (size_t)len) die("read error");
     fclose(f);
 
     Ins *ins = malloc(sizeof(Ins) * (len + 1));
     int32_t *stack = malloc(sizeof(int32_t) * (len + 1));
-    if (!ins || !stack) die("sem memória");
+    if (!ins || !stack) die("out of memory");
     int32_t n = 0, sp = 0;
 
     for (long i = 0; i < len; i++) {
@@ -64,10 +64,10 @@ int main(int argc, char **argv) {
             ins[n++] = (Ins){JZ, 0, 0};
             break;
         case ']': {
-            if (!sp) die("']' sem '[' correspondente");
+            if (!sp) die("']' without a matching '['");
             int32_t j = stack[--sp];
-            /* laço só com + - < >, que volta ao ponto de partida e
-             * decrementa a célula de controle em 1 => multiplicação */
+            /* a loop made only of + - < >, that ends where it started and
+             * decrements its control cell by 1 => multiplication */
             enum { MAXOFF = 32 };
             int32_t offs[MAXOFF], deltas[MAXOFF], noff = 0, off = 0, ok = 1;
             for (int32_t k = j + 1; k < n && ok; k++) {
@@ -96,10 +96,10 @@ int main(int argc, char **argv) {
             }
             break;
         }
-        default: break; /* qualquer outro caractere é comentário */
+        default: break; /* any other character is a comment */
         }
     }
-    if (sp) die("'[' sem ']' correspondente");
+    if (sp) die("'[' without a matching ']'");
     free(src);
     free(stack);
 
