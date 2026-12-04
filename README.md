@@ -2,6 +2,10 @@
 
 Um blog estilo WordPress cuja lógica inteira roda em **brainfuck**, com **SQLite** como banco.
 
+<p align="center">
+  <img src="screenshots/5-home.png" alt="Página inicial do BrainPress" width="720">
+</p>
+
 ```
 make          # compila o interpretador (bfi) e monta o blog.bf
 make run      # http://127.0.0.1:8080/  -> cai na "instalação de cinco minutos"
@@ -25,6 +29,24 @@ Precisa de `gcc` e `python3` (só biblioteca padrão).
 | Busca e paginação | `/?s=termo`, `/?paged=2` |
 | Feed | `/feed/` (RSS 2.0) |
 | Barra de admin | aparece no site quando logado |
+
+## Capturas de tela
+
+| Instalação | Login |
+|---|---|
+| <img src="screenshots/1-instalacao.png" alt="Instalação de cinco minutos" width="420"> | <img src="screenshots/2-login.png" alt="Tela de login" width="420"> |
+
+| Painel | Editor |
+|---|---|
+| <img src="screenshots/4-painel.png" alt="Painel com a lista de posts" width="420"> | <img src="screenshots/3-editor.png" alt="Editor de posts" width="420"> |
+
+| Post com comentários | Moderação de comentários |
+|---|---|
+| <img src="screenshots/6-post.png" alt="Post individual com comentários" width="420"> | <img src="screenshots/7-comentarios.png" alt="Lista de comentários no painel" width="420"> |
+
+<p align="center">
+  <img src="screenshots/8-mobile.png" alt="Página inicial no celular" width="260">
+</p>
 
 ## Como funciona
 
